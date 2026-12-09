@@ -120,6 +120,22 @@ def build_digit_focus_rows() -> list[dict]:
     return rows
 
 
+def build_long_rows() -> list[dict]:
+    """Long buried-fact docs for Vast Gate B (compression stress / length scale)."""
+    rows: list[dict] = []
+    # ~80–140 filler lines ≈ mid-thousands of tokens with the Qwen tokenizer.
+    for idx, code in enumerate(range(400, 460)):
+        lines = 80 + (idx % 6) * 10
+        rows.append(qa_example(idx, code, lines))
+        if idx % 3 == 0:
+            rows.append(recon_example(idx, code + 100, lines))
+    # Extra-long tail for a harder held-out slice.
+    for idx, code in enumerate(range(500, 520)):
+        lines = 180 + (idx % 4) * 20
+        rows.append(qa_example(idx + 200, code, lines))
+    return rows
+
+
 def _write_split(root: Path, rows: list[dict], prefix: str = "") -> dict:
     train, val = [], []
     for i, row in enumerate(rows):
@@ -139,9 +155,9 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument(
         "--mode",
-        choices=("mixed", "digit_focus", "both"),
+        choices=("mixed", "digit_focus", "both", "long"),
         default="mixed",
-        help="mixed=default corpus; digit_focus=Gate A short digit QA; both=write both",
+        help="mixed|digit_focus|both|long (Vast length-scale digit QA)",
     )
     args = parser.parse_args()
     root = args.out_dir or Path(__file__).resolve().parent
@@ -161,6 +177,12 @@ def main() -> None:
             stats = _write_split(root, rows)
         stats["digit_only"] = sum(1 for r in rows if str(r["response"]).isdigit())
         report["digit_focus"] = stats
+    if args.mode == "long":
+        rows = build_long_rows()
+        stats = _write_split(root, rows)
+        stats["digit_only"] = sum(1 for r in rows if str(r["response"]).isdigit())
+        stats["mean_newlines"] = sum(r["document"].count("\n") for r in rows) / max(1, len(rows))
+        report["long"] = stats
     print(json.dumps(report, ensure_ascii=False))
 
 
