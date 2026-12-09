@@ -16,6 +16,8 @@
 - KV 注入試作 `--inject kv`、継続学習 `--init-adapter`。Vast 後の GitHub 出し分けを [VAST-PLAYBOOK.md](VAST-PLAYBOOK.md) に記載。 / KV inject prototype + warm-start; documented GitHub artifact placement. / KV 注入原型与热启动；文档化 GitHub 成果放置。
 - Gate A 達成: identity residual（memory←LoRA⊕生embeds）+ greedy 採点修正で `digit_em=0.125`（zero 超え）。判定は `.photon/local_gate.json`。 / Gate A passed via identity residual + fixed greedy scoring. / Gate A 通过（identity residual + greedy 评分修正）。
 - Gate A+: fact-biased identity で `digit_v2` **digit_em=0.875**（soft128/32/16）。soft32≈4.4×・soft16≈8.9×。再現は `scripts/run_local_max.ps1`。ローカル digit 路線は上限到達 → 次は Vast。 / Local max: digit_em=0.875 under 4–9× with fact-biased identity. / 本地上限：4–9× 压缩下 digit_em=0.875。
+- Gate B（Vast A100 80GB）: 長文 digit-only で soft32 維持。0.5B digit_em=0.75、**1.5B digit_em=0.9375**。soft 増は頭打ち。詳細 `artifacts/vast/GATE_B_RESULTS.md`。 / Gate B: long-doc recall holds; 1.5B beats 0.5B. / Gate B：长文召回保持，1.5B 优于 0.5B。
+- Track 3 設計メモ: [docs/SELF_BUILT_VERIFICATION_PLAN.md](docs/SELF_BUILT_VERIFICATION_PLAN.md)（成果物不使用・論文構造アイデアのみ・自前ゲート再検証）。 / Track 3 plan: ideas-only self-built verification ladder. / Track 3：仅结构想法的自建验证阶梯。
 
 ## α1.2 — 2026-12-08
 

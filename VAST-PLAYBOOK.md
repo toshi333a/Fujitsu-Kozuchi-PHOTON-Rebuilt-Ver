@@ -23,7 +23,7 @@ Vast は「試行回数を買う」手段であり、論文規模の事前学習
 
 ## Gate A / A+ — ローカル完了（**達成・ローカル上限** / 2026-12-09）
 
-判定サマリ: `.photon/local_gate.json`（`gate=A+`, `local_ceiling=reached`）。
+判定サマリ（現行は Gate B 含む）: `artifacts/vast/local_gate.json`。
 
 | 条件 | 結果 |
 | --- | --- |
@@ -46,9 +46,20 @@ python tests/adapter_bench.py \
 
 ---
 
-## Gate B — Vast GPU（PHOTON / Adapter 測定）
+## Gate B — Vast GPU（**達成** / 2026-12-10）
 
-### 借り方の目安
+単機 **A100-SXM4-80GB** で実施。詳細は `artifacts/vast/GATE_B_RESULTS.md`。
+
+| 仮説 | 結果 |
+| --- | --- |
+| 長文でも digit 想起が残るか | ✅ 0.5B soft32 で digit_em=0.75（zero=0、~96×） |
+| soft 増で回復するか | △ 128 でも 0.75 のまま（頭打ち） |
+| バックボーン拡大で改善するか | ✅ **1.5B soft32 で digit_em=0.9375** |
+
+推奨持ち越し ckpt: `artifacts/vast/adapter-icae-soft32-1p5b-localmax.pt`  
+次回 Vast は **SSH 鍵をインスタンス作成前に登録**してから接続する。
+
+### 借り方の目安（参考・追加実験用）
 
 | 用途 | 推奨 | 備考 |
 | --- | --- | --- |
@@ -152,10 +163,11 @@ python -m hpc_agent run --config configs/vast.hpc.example.json --dry-run
 
 ## 次の一手（推奨）
 
-1. ~~Gate A / ローカル上限~~ → **達成**（soft32≈4.4× で digit_em=0.875; `.photon/local_gate.json`）  
-2. **Vast 単機**（H100/H200×1）: soft32 localmax を長い文書・大モデル（1.5B/3B）へスケール  
-3. 数字がさらに動いたらだけ **H200×8**  
-4. 並行して別インスタンスで `hpc_agent` + 2D Poisson 級の最小 FEM  
+1. ~~Gate A / ローカル上限~~ → **達成**  
+2. ~~Gate B / Vast 単機（長文・1.5B）~~ → **達成**（A100 80GB; 長文 digit_em 0.75→**0.9375** @1.5B; `artifacts/vast/GATE_B_RESULTS.md`）  
+3. Track 3: 自前圧縮メモリ経路の再検証計画（[docs/SELF_BUILT_VERIFICATION_PLAN.md](docs/SELF_BUILT_VERIFICATION_PLAN.md)）  
+4. 追加 Vast は SSH 前提・必要なときだけ（3B は任意）。H200×8 はまだ不要  
+5. 並行して別インスタンスで `hpc_agent` + 2D Poisson 級の最小 FEM（任意）  
 
 ---
 

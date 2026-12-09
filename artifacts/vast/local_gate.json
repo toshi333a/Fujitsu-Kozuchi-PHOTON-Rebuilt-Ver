@@ -1,0 +1,59 @@
+{
+  "gate": "B",
+  "status": "pass",
+  "updated": "2026-12-10",
+  "local_ceiling": "reached_before_gate_b",
+  "gate_a_plus": {
+    "status": "pass",
+    "digit_v2_digit_em": 0.875,
+    "best_local_soft": 32,
+    "note": "fact-biased identity residual; see prior A+ leaderboard"
+  },
+  "gate_b": {
+    "status": "pass",
+    "hardware": "Vast A100-SXM4-80GB",
+    "validation": "data/digit_long/val_digit_only.jsonl",
+    "n": 16,
+    "findings": {
+      "length_scale": "digit_em holds under ~3k-token buried docs (trained >> zero)",
+      "soft_width": "32→128 does not raise long digit_em on 0.5B (plateau 0.75)",
+      "backbone_scale": "0.5B→1.5B raises long digit_em 0.75→0.9375"
+    },
+    "leaderboard": [
+      {
+        "backbone": "Qwen2.5-0.5B",
+        "adapter": "artifacts/vast/adapter-icae-soft32-localmax.pt",
+        "soft_tokens": 32,
+        "ratio": 96.4,
+        "digit_em": 0.75,
+        "exact_match": 0.0625,
+        "primary_score": 0.238
+      },
+      {
+        "backbone": "Qwen2.5-0.5B",
+        "adapter": "artifacts/vast/adapter-icae-soft128-localmax.pt",
+        "soft_tokens": 128,
+        "ratio": 24.1,
+        "digit_em": 0.75,
+        "exact_match": 0.0,
+        "primary_score": 0.202
+      },
+      {
+        "backbone": "Qwen2.5-1.5B",
+        "adapter": "artifacts/vast/adapter-icae-soft32-1p5b-localmax.pt",
+        "soft_tokens": 32,
+        "ratio": 96.4,
+        "digit_em": 0.9375,
+        "exact_match": 0.3125,
+        "primary_score": 0.477,
+        "recommended": true
+      }
+    ],
+    "detail": "artifacts/vast/GATE_B_RESULTS.md"
+  },
+  "next": [
+    "Track 3: self-built compressed-memory path under local gates (ideas only; no PHOTON artifact reuse)",
+    "Track 2: analysis distillation remains verification-only until teacher + compute exist",
+    "Optional later Vast via SSH: 3B one-shot (not required for Gate B)"
+  ]
+}
