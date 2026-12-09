@@ -108,31 +108,60 @@ def build_rows() -> list[dict]:
     return rows
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out-dir", type=Path, default=None)
-    args = parser.parse_args()
-    root = args.out_dir or Path(__file__).resolve().parent
-    root.mkdir(parents=True, exist_ok=True)
-    rows = build_rows()
+def build_digit_focus_rows() -> list[dict]:
+    """Ultra-short docs, digit-only answers — Gate A push for local digit_em."""
+    rows: list[dict] = []
+    # Prefer almost-fact-only docs (few fillers) so soft=32–64 can carry digits.
+    for idx, code in enumerate(range(100, 300)):
+        lines = 4 + (idx % 3)
+        rows.append(qa_example(idx, code, lines))
+        if idx % 8 == 0:
+            rows.append(recon_example(idx, code + 500, lines + 2))
+    return rows
+
+
+def _write_split(root: Path, rows: list[dict], prefix: str = "") -> dict:
     train, val = [], []
     for i, row in enumerate(rows):
         (val if i % 5 == 4 else train).append(row)
-    for name, split in (("train", train), ("val", val)):
-        (root / f"{name}.jsonl").write_text(
+    train_name = f"{prefix}train.jsonl" if prefix else "train.jsonl"
+    val_name = f"{prefix}val.jsonl" if prefix else "val.jsonl"
+    for name, split in ((train_name, train), (val_name, val)):
+        (root / name).write_text(
             "\n".join(json.dumps(row, ensure_ascii=False) for row in split) + "\n",
             encoding="utf-8",
         )
-    easy = sum(1 for r in rows if r["document"].count("\n") < 20)
-    print(
-        json.dumps({
-            "train": len(train),
-            "val": len(val),
-            "total": len(rows),
-            "easy_approx": easy,
-            "out_dir": str(root),
-        }, ensure_ascii=False)
+    return {"train": len(train), "val": len(val), "total": len(rows)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", type=Path, default=None)
+    parser.add_argument(
+        "--mode",
+        choices=("mixed", "digit_focus", "both"),
+        default="mixed",
+        help="mixed=default corpus; digit_focus=Gate A short digit QA; both=write both",
     )
+    args = parser.parse_args()
+    root = args.out_dir or Path(__file__).resolve().parent
+    root.mkdir(parents=True, exist_ok=True)
+    report: dict = {"out_dir": str(root), "mode": args.mode}
+    if args.mode in {"mixed", "both"}:
+        rows = build_rows()
+        stats = _write_split(root, rows)
+        stats["easy_approx"] = sum(1 for r in rows if r["document"].count("\n") < 20)
+        report["mixed"] = stats
+    if args.mode in {"digit_focus", "both"}:
+        rows = build_digit_focus_rows()
+        # Write as digit_train/val when both; as train/val when digit_focus alone.
+        if args.mode == "both":
+            stats = _write_split(root, rows, prefix="digit_")
+        else:
+            stats = _write_split(root, rows)
+        stats["digit_only"] = sum(1 for r in rows if str(r["response"]).isdigit())
+        report["digit_focus"] = stats
+    print(json.dumps(report, ensure_ascii=False))
 
 
 if __name__ == "__main__":

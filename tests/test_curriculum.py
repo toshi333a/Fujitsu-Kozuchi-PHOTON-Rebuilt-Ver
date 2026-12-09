@@ -16,6 +16,7 @@ from photon_adapter.curriculum import (
     recommend_soft_tokens,
 )
 from photon_adapter.kv_cache import keep_last_kv
+from photon_adapter.greedy_eval import clean_greedy_pred
 from photon_adapter.metrics import (
     digit_em,
     exact_match,
@@ -48,6 +49,9 @@ def test_curriculum_and_metrics():
     )
     assert fields["full_em"] == 1.0 and fields["field_em_mean"] == 1.0
     assert digit_em("the code is 203", "203") == 1.0
+    # Leading space + trailing chat leak must still count as digit hit (no gold_len chop).
+    assert digit_em(clean_greedy_pred(" 103\n\nHuman: more"), "103") == 1.0
+    assert clean_greedy_pred("112<|im_end|>extra") == "112"
     bundle = fact_recall_scores("CODE=101; AGENT=Rin", "CODE=101; AGENT=Rin; CITY=Kyoto; DAY=5")
     assert bundle["primary_score"] > 0
     ranked = rank_recipes([

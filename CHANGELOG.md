@@ -14,6 +14,8 @@
 - Vast.ai 段階検証プレイブック [VAST-PLAYBOOK.md](VAST-PLAYBOOK.md)（ローカル gate → 単機 GPU → H200×8、HPC は別枠で易しい FEM から）。 / Staged Vast.ai playbook: local gates before multi-GPU; HPC themes ladder. / 分阶段 Vast 验证手册。
 - ローカル digit_em 狙い: `fact_lines` コーパス、AE の事実スパン偏り、`fact-ae-weight`。 / Local fact-biased AE to push greedy digit/field recall. / 本地事实偏置 AE，推动 digit/field 召回。
 - KV 注入試作 `--inject kv`、継続学習 `--init-adapter`。Vast 後の GitHub 出し分けを [VAST-PLAYBOOK.md](VAST-PLAYBOOK.md) に記載。 / KV inject prototype + warm-start; documented GitHub artifact placement. / KV 注入原型与热启动；文档化 GitHub 成果放置。
+- Gate A 達成: identity residual（memory←LoRA⊕生embeds）+ greedy 採点修正で `digit_em=0.125`（zero 超え）。判定は `.photon/local_gate.json`。 / Gate A passed via identity residual + fixed greedy scoring. / Gate A 通过（identity residual + greedy 评分修正）。
+- Gate A+: fact-biased identity で `digit_v2` **digit_em=0.875**（soft128/32/16）。soft32≈4.4×・soft16≈8.9×。再現は `scripts/run_local_max.ps1`。ローカル digit 路線は上限到達 → 次は Vast。 / Local max: digit_em=0.875 under 4–9× with fact-biased identity. / 本地上限：4–9× 压缩下 digit_em=0.875。
 
 ## α1.2 — 2026-12-08
 

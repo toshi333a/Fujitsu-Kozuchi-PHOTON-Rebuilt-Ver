@@ -48,6 +48,8 @@ def load_icae_encoder(model, payload, device):
     encoder.memory_embeddings.data.copy_(payload["memory_embeddings"].to(device))
     encoder.ae_embedding.data.copy_(payload["ae_embedding"].to(device))
     encoder.qa_embedding.data.copy_(payload["qa_embedding"].to(device))
+    if "identity_logit" in payload:
+        encoder.identity_logit.data.copy_(payload["identity_logit"].to(device))
     for module, (a, b) in zip(encoder.lora_modules, payload["lora"]):
         module.lora_A.data.copy_(a.to(device))
         module.lora_B.data.copy_(b.to(device))

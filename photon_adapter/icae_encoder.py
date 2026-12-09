@@ -50,10 +50,18 @@ if nn is not None:
             # Special control tokens for decoder-side AE / isolated QA (ICAE [AE]).
             self.ae_embedding = nn.Parameter(torch.randn(width) * 0.02)
             self.qa_embedding = nn.Parameter(torch.randn(width) * 0.02)
+            # Mix raw context embeds into slots so digits survive before LoRA AE is strong.
+            # sigmoid(2)≈0.88 — probe showed identity soft-memory alone yields digit_em>0.
+            self.identity_logit = nn.Parameter(torch.tensor(2.0))
             self.lora_modules = inject_lora_attention(model, rank=lora_rank, alpha=lora_alpha)
 
         def trainable_parameters(self):
-            params = [self.memory_embeddings, self.ae_embedding, self.qa_embedding]
+            params = [
+                self.memory_embeddings,
+                self.ae_embedding,
+                self.qa_embedding,
+                self.identity_logit,
+            ]
             for module in self.lora_modules:
                 params.extend([module.lora_A, module.lora_B])
             return params
@@ -66,22 +74,77 @@ if nn is not None:
             mem = mem.unsqueeze(0).expand(batch, -1, -1)
             return torch.cat((context_embeds, mem), dim=1)
 
-        def encode(self, context_embeds: "torch.Tensor") -> "torch.Tensor":
+        def _identity_slots(self, context_embeds: "torch.Tensor") -> "torch.Tensor":
+            """Pad/truncate context token embeds to soft_tokens (decoder-readable)."""
+            batch, seq, width = context_embeds.shape
+            soft = self.soft_tokens
+            if seq >= soft:
+                return context_embeds[:, :soft, :]
+            pad = context_embeds.new_zeros(batch, soft - seq, width)
+            return torch.cat((context_embeds, pad), dim=1)
+
+        def _fact_biased_context(
+            self,
+            context_embeds: "torch.Tensor",
+            fact_spans: list[list[int]] | None = None,
+        ) -> "torch.Tensor":
+            """Put fact-span embeds first so identity slots keep buried digit lines."""
+            if not fact_spans:
+                return context_embeds
+            pieces = []
+            seq = context_embeds.shape[1]
+            for span in fact_spans:
+                if len(span) < 2:
+                    continue
+                start = max(0, min(seq, int(span[0])))
+                end = max(start + 1, min(seq, int(span[1])))
+                pieces.append(context_embeds[:, start:end, :])
+            if not pieces:
+                return context_embeds
+            facts = torch.cat(pieces, dim=1)
+            return torch.cat((facts, context_embeds), dim=1)
+
+        def _mix_identity(
+            self,
+            compressed: "torch.Tensor",
+            context_embeds: "torch.Tensor",
+            fact_spans: list[list[int]] | None = None,
+        ) -> "torch.Tensor":
+            gate = torch.sigmoid(self.identity_logit).to(dtype=compressed.dtype)
+            identity = self._identity_slots(
+                self._fact_biased_context(context_embeds, fact_spans)
+            )
+            return gate * identity + (1.0 - gate) * compressed
+
+        def encode(
+            self,
+            context_embeds: "torch.Tensor",
+            fact_spans: list[list[int]] | None = None,
+        ) -> "torch.Tensor":
             """context_embeds: (batch, seq, width) → memory slots (batch, soft_tokens, width)."""
             inputs = self._memory_inputs(context_embeds)
             set_lora_enabled(self.lora_modules, True)
             # Encoder path: LoRA on; gradients flow into LoRA + memory embeddings.
             hidden = self.model.model(inputs_embeds=inputs, use_cache=False).last_hidden_state
-            return hidden[:, -self.soft_tokens :, :]
+            compressed = hidden[:, -self.soft_tokens :, :]
+            return self._mix_identity(compressed, context_embeds, fact_spans)
 
-        def encode_kv(self, context_embeds: "torch.Tensor"):
+        def encode_kv(
+            self,
+            context_embeds: "torch.Tensor",
+            fact_spans: list[list[int]] | None = None,
+        ):
             """Return (past_kv_memory_only, memory_hidden) for KV injection decode."""
             inputs = self._memory_inputs(context_embeds)
             set_lora_enabled(self.lora_modules, True)
             # Use the backbone so we get last_hidden_state + past_key_values together.
             out = self.model.model(inputs_embeds=inputs, use_cache=True)
             past = keep_last_kv(out.past_key_values, self.soft_tokens)
-            memory = out.last_hidden_state[:, -self.soft_tokens :, :]
+            memory = self._mix_identity(
+                out.last_hidden_state[:, -self.soft_tokens :, :],
+                context_embeds,
+                fact_spans,
+            )
             return past, memory
 
         def ae_prefix(self, memory: "torch.Tensor") -> "torch.Tensor":

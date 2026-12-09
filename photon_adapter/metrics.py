@@ -50,7 +50,11 @@ def digit_em(pred: str, gold: str) -> float:
     for group in pred_digits:
         if group == gold_digits:
             return 1.0
-    return 1.0 if gold_digits in "".join(pred_digits) else 0.0
+    # Allow tiny join only when pred is not a long digit soup (avoids 123456…⊃112).
+    joined = "".join(pred_digits)
+    if len(joined) <= len(gold_digits) + 2 and gold_digits in joined:
+        return 1.0
+    return 0.0
 
 
 def field_em(pred: str, gold: str) -> dict[str, float]:

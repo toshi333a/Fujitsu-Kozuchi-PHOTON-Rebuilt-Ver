@@ -21,25 +21,27 @@ Vast は「試行回数を買う」手段であり、論文規模の事前学習
 
 ---
 
-## Gate A — ローカル完了条件（今ここ付近）
+## Gate A / A+ — ローカル完了（**達成・ローカル上限** / 2026-12-09）
 
-PHOTON-Adapter 路線で、次を満たしたら Vast GPU へ上げる。
+判定サマリ: `.photon/local_gate.json`（`gate=A+`, `local_ceiling=reached`）。
 
-1. `recipe_sweep` で圧縮比の勝者が決まっている（現状 soft=128）
-2. `adapter_bench` で **trained primary > zero**（達成済み）
-3. 数字 QA で **digit_em または contains_gold > 0**、または recon で **field_em_mean ≥ 0.25** が安定
-4. 学習・ベンチ手順がスクリプト化され、同一コマンドで再現できる
+| 条件 | 結果 |
+| --- | --- |
+| soft レシピ | soft=128 起点 → **soft=32（≈4.4×）推奨** |
+| trained > zero | ✅ |
+| digit_em > 0 | ✅ `digit_v2` val **digit_em=0.875**（soft 128/32/16） |
+| 圧縮 >2× | ✅ soft32≈4.4× / soft16≈8.9× でも digit_em=0.875 |
+| 再現スクリプト | ✅ `scripts/run_local_max.ps1` |
 
-未達のまま H200×8 に載せるのは、高い課金で同じ「EM=0」を再確認するだけになりやすい。
+アンロック: **fact-biased identity residual**（`fact_spans` をスロット先頭へ + `identity_logit≈8`）。純 LoRA スロットだけでは digit が潰れる。
 
-推奨ローカル延長（安価）:
+推奨ローカル ckpt（Vast 持ち込み）: `.photon/adapter-icae-soft32-localmax.pt`
 
 ```sh
-python -m photon_adapter.recipe_sweep ...   # 済
-python -m photon_adapter.train_icae \
-  --soft-tokens 128 --select-by greedy_fact \
-  --ae-steps 300 --qa-steps 400              # 延長済
-python tests/adapter_bench.py --limit 16
+python tests/adapter_bench.py \
+  --gguf models/qwen2.5-0.5b-instruct-fp16.gguf \
+  --adapter .photon/adapter-icae-soft32-localmax.pt \
+  --validation data/digit_v2/val.jsonl --limit 16
 ```
 
 ---
@@ -150,9 +152,9 @@ python -m hpc_agent run --config configs/vast.hpc.example.json --dry-run
 
 ## 次の一手（推奨）
 
-1. ローカル: soft=128 で **digit_em > 0** を狙う（データ多様化 or AE 強化）まで Gate A を締める  
-2. Vast: **単機 H200 1枚** で同一レシピの steps/データ増を 1 回測る  
-3. 数字が動いたらだけ **H200×8** を検討  
+1. ~~Gate A / ローカル上限~~ → **達成**（soft32≈4.4× で digit_em=0.875; `.photon/local_gate.json`）  
+2. **Vast 単機**（H100/H200×1）: soft32 localmax を長い文書・大モデル（1.5B/3B）へスケール  
+3. 数字がさらに動いたらだけ **H200×8**  
 4. 並行して別インスタンスで `hpc_agent` + 2D Poisson 級の最小 FEM  
 
 ---

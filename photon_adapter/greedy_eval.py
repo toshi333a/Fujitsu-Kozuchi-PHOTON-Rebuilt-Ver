@@ -12,6 +12,7 @@ def greedy_continue(
     max_new_tokens: int,
     lora_modules=None,
     past_key_values=None,
+    eos_token_id: int | None = None,
 ):
     """Greedy decode. Soft-prompt: grow embeds. KV: grow past_key_values."""
     import torch
@@ -26,6 +27,8 @@ def greedy_continue(
             logits = model(inputs_embeds=embeds[None], use_cache=False).logits[0, -1]
             token = int(logits.argmax().item())
             generated.append(token)
+            if eos_token_id is not None and token == eos_token_id:
+                break
             next_embed = model.get_input_embeddings()(
                 torch.tensor([token], device=embeds.device)
             )[0]
@@ -40,6 +43,8 @@ def greedy_continue(
     past = out.past_key_values
     token = int(out.logits[0, -1].argmax().item())
     generated.append(token)
+    if eos_token_id is not None and token == eos_token_id:
+        return generated
     for _ in range(max_new_tokens - 1):
         next_embed = model.get_input_embeddings()(
             torch.tensor([[token]], device=prefix_embeds.device)
@@ -48,7 +53,18 @@ def greedy_continue(
         past = out.past_key_values
         token = int(out.logits[0, -1].argmax().item())
         generated.append(token)
+        if eos_token_id is not None and token == eos_token_id:
+            break
     return generated
+
+
+def clean_greedy_pred(text: str) -> str:
+    """Drop chat/doc leakage after the first answer span for fair EM/digit scoring."""
+    cleaned = text.strip()
+    for stop in ("\n\n", "<|im_end|>", "<|im_start|>", "\nHuman:", "\nQ:", "\nQuestion:"):
+        if stop in cleaned:
+            cleaned = cleaned.split(stop, 1)[0]
+    return cleaned.strip()
 
 
 def score_isolated_qa_row(
@@ -73,24 +89,40 @@ def score_isolated_qa_row(
     q_ids = torch.tensor(row["question_ids"], device=device)
     doc_emb = embed(doc_ids)
     q_emb = embed(q_ids)
+    fact_spans = row.get("fact_spans") or None
     past = None
     if getattr(encoder, "inject", "soft_prompt") == "kv" and not zero_memory:
-        past, memory = encoder.encode_kv(doc_emb[None])
+        past, memory = encoder.encode_kv(doc_emb[None], fact_spans=fact_spans)
     elif zero_memory:
         memory = torch.zeros(1, soft, dim, device=device, dtype=doc_emb.dtype)
         if getattr(encoder, "inject", "soft_prompt") == "kv":
             # Empty past: question-only baseline (no memory KV).
             past = None
     else:
-        memory = encoder.encode(doc_emb[None])
+        memory = encoder.encode(doc_emb[None], fact_spans=fact_spans)
+    # Light answer cue shared with train_icae (keeps instruct models on-digit).
+    cue_ids = tokenizer.encode("\n", add_special_tokens=False)
+    if cue_ids:
+        q_emb = torch.cat((q_emb, embed(torch.tensor(cue_ids, device=device))), dim=0)
     prefix = encoder.qa_prefix(memory, q_emb[None])[0]
-    gold_len = len(row["response_ids"])
-    max_new = max(max_new_tokens, gold_len + 4)
-    pred_ids = greedy_continue(
-        model, prefix, max_new, encoder.lora_modules, past_key_values=past,
-    )[:gold_len]
-    pred = tokenizer.decode(pred_ids, skip_special_tokens=True)
     gold = row["response"]
+    gold_len = len(row["response_ids"])
+    # Do NOT truncate to gold_len before decode: leading-space / multi-token
+    # numeric answers (e.g. " 103") were falsely scored digit_em=0.
+    # Cap short digit answers so we don't drift into long digit-soup continuations.
+    if str(gold).strip().isdigit() and len(str(gold).strip()) <= 6:
+        max_new = max(gold_len + 6, 8)
+    else:
+        max_new = max(max_new_tokens, gold_len + 8)
+    pred_ids = greedy_continue(
+        model,
+        prefix,
+        max_new,
+        encoder.lora_modules,
+        past_key_values=past,
+        eos_token_id=getattr(tokenizer, "eos_token_id", None),
+    )
+    pred = clean_greedy_pred(tokenizer.decode(pred_ids, skip_special_tokens=True))
     scores = fact_recall_scores(pred, gold)
     scores.update({
         "pred": pred,

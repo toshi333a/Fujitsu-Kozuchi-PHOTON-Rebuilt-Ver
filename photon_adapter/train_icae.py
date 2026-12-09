@@ -57,6 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Conditioning path: soft prompt concat vs memory KV cache")
     parser.add_argument("--init-adapter", type=Path, default=None,
                         help="Warm-start from an existing icae_p0 checkpoint")
+    parser.add_argument("--identity-logit", type=float, default=None,
+                        help="Override identity residual logit (sigmoid≈gate; 8≈pure identity)")
     parser.add_argument("--log-every", type=int, default=50)
     parser.add_argument(
         "--select-by",
@@ -125,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         model, width, soft_tokens=soft, lora_rank=args.lora_rank, lora_alpha=args.lora_alpha,
         inject=args.inject,
     ).to(device)
+    if args.identity_logit is not None:
+        encoder.identity_logit.data.fill_(float(args.identity_logit))
     if args.init_adapter is not None:
         payload = torch.load(args.init_adapter, map_location="cpu", weights_only=False)
         if payload.get("kind") != "icae_p0":
@@ -134,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
         encoder.memory_embeddings.data.copy_(payload["memory_embeddings"].to(device))
         encoder.ae_embedding.data.copy_(payload["ae_embedding"].to(device))
         encoder.qa_embedding.data.copy_(payload["qa_embedding"].to(device))
+        if "identity_logit" in payload:
+            encoder.identity_logit.data.copy_(payload["identity_logit"].to(device))
         for module, (a, b) in zip(encoder.lora_modules, payload["lora"]):
             module.lora_A.data.copy_(a.to(device))
             module.lora_B.data.copy_(b.to(device))
@@ -141,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
             "event": "init_adapter_loaded",
             "path": str(args.init_adapter.resolve()),
             "from_inject": payload["config"].get("injector"),
+            "identity_logit": float(encoder.identity_logit.detach().cpu()),
         }, ensure_ascii=False), flush=True)
     params = encoder.trainable_parameters()
     for param in params:
@@ -182,11 +189,12 @@ def main(argv: list[str] | None = None) -> int:
             start = (step_index * 41) % max(1, length - span + 1)
         return doc_ids[start:start + span], doc_emb[start:start + span]
 
-    def compress(doc_emb):
+    def compress(doc_emb, row: dict | None = None):
+        spans = (row or {}).get("fact_spans") or None
         if args.inject == "kv":
-            past, memory = encoder.encode_kv(doc_emb[None])
+            past, memory = encoder.encode_kv(doc_emb[None], fact_spans=spans)
             return past, memory
-        memory = encoder.encode(doc_emb[None])
+        memory = encoder.encode(doc_emb[None], fact_spans=spans)
         return None, memory
 
     def fact_ae_loss(row: dict, memory, past):
@@ -209,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def stage_loss(stage_name: str, row: dict, step_index: int):
         doc_ids, q_ids, r_ids, doc_emb, q_emb, r_emb = row_parts(row)
-        past, memory = compress(doc_emb)
+        past, memory = compress(doc_emb, row)
         if stage_name == "P0_full_ae":
             win_ids, win_emb = ae_window(row, doc_ids, doc_emb, step_index)
             prefix = encoder.ae_prefix(memory)[0]
@@ -220,6 +228,11 @@ def main(argv: list[str] | None = None) -> int:
             loss = ae + args.fact_ae_weight * fact
             return {"total": loss, "ae": ae, "qa": loss.new_zeros(()), "kl": loss.new_zeros(())}
         # Isolated QA (+ light AE to keep slots grounded)
+        cue_ids = tokenizer.encode("\n", add_special_tokens=False)
+        if cue_ids:
+            cue_t = torch.tensor(cue_ids, device=device)
+            q_emb = torch.cat((q_emb, embed(cue_t)), dim=0)
+            q_ids = torch.cat((q_ids, cue_t), dim=0)
         prefix = encoder.qa_prefix(memory, q_emb[None])[0]
         qa = isolated_qa_loss(
             model, prefix, r_emb, r_ids, encoder.lora_modules, past_key_values=past,
@@ -260,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
             "memory_embeddings": encoder.memory_embeddings.detach().cpu().clone(),
             "ae_embedding": encoder.ae_embedding.detach().cpu().clone(),
             "qa_embedding": encoder.qa_embedding.detach().cpu().clone(),
+            "identity_logit": encoder.identity_logit.detach().cpu().clone(),
             "lora": [(m.lora_A.detach().cpu().clone(), m.lora_B.detach().cpu().clone())
                      for m in encoder.lora_modules],
         }
@@ -323,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
         encoder.memory_embeddings.data.copy_(stage_best["memory_embeddings"].to(device))
         encoder.ae_embedding.data.copy_(stage_best["ae_embedding"].to(device))
         encoder.qa_embedding.data.copy_(stage_best["qa_embedding"].to(device))
+        encoder.identity_logit.data.copy_(stage_best["identity_logit"].to(device))
         for module, (a, b) in zip(encoder.lora_modules, stage_best["lora"]):
             module.lora_A.data.copy_(a.to(device))
             module.lora_B.data.copy_(b.to(device))
@@ -345,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         "memory_embeddings": best_state["memory_embeddings"],
         "ae_embedding": best_state["ae_embedding"],
         "qa_embedding": best_state["qa_embedding"],
+        "identity_logit": best_state["identity_logit"],
         "lora": best_state["lora"],
         "config": {
             "width": width,
@@ -356,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
             "compression": compression,
             "curriculum": curriculum.to_dict(),
             "select_by": args.select_by,
+            "identity_gate": float(torch.sigmoid(best_state["identity_logit"]).item()),
         },
         "audit": {
             "history": history,
